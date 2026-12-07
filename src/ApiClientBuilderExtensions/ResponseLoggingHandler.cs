@@ -16,16 +16,26 @@ public class ResponseLoggingHandler<T> : DelegatingHandler
 	private readonly ILogger<T> _logger;
 	private readonly LogLevel _logLevel;
 
+	/// <summary>
+	///     Creates a handler that logs at <see cref="LogLevel.Trace"/>.
+	/// </summary>
+	/// <param name="logger">Where responses are logged.</param>
 	public ResponseLoggingHandler(ILogger<T> logger) : this(logger, LogLevel.Trace)
 	{
 	}
 
+	/// <summary>
+	///     Creates a handler that logs at the given level.
+	/// </summary>
+	/// <param name="logger">Where responses are logged.</param>
+	/// <param name="logLevel">The level to log at. Nothing is read or logged when it is not enabled.</param>
 	public ResponseLoggingHandler(ILogger<T> logger, LogLevel logLevel)
 	{
 		_logger = logger;
 		_logLevel = logLevel;
 	}
 
+	/// <inheritdoc/>
 	protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
 	{
 		if (!_logger.IsEnabled(_logLevel)) return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);

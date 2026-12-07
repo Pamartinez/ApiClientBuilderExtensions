@@ -7,5 +7,6 @@ namespace ApiClientBuilderExtensions.Resilience;
 /// </summary>
 public sealed class NullPolicyEventHandler : IPolicyEventHandler
 {
+	/// <inheritdoc/>
 	public ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ClientPolicyOptions clientPolicyOptions) => default;
 }

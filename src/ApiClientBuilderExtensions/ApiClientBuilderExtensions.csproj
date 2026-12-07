@@ -3,6 +3,10 @@
   <PropertyGroup>
     <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
     <RootNamespace>ApiClientBuilderExtensions</RootNamespace>
+    <PackageId>ApiClientBuilderExtensions</PackageId>
+    <Description>Configures an HttpClient from IConfiguration: base URL, timeout and a Polly v8 resilience pipeline (retry with Retry-After, circuit breaker, concurrency limiter, per-try timeout), with optional System.Diagnostics.Metrics events.</Description>
+    <PackageTags>httpclient;resilience;polly;retry;circuit-breaker;configuration;dependency-injection</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,6 +21,11 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="ApiClientBuilderExtensions.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../assets/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
   </ItemGroup>
 
 </Project>

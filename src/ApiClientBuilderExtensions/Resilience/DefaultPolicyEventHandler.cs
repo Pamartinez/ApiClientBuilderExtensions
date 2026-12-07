@@ -14,12 +14,18 @@ public sealed class DefaultPolicyEventHandler : IPolicyEventHandler
 	private readonly ILogger _logger;
 	private readonly IApiClientMetrics _metrics;
 
+	/// <summary>
+	///     Creates the handler.
+	/// </summary>
+	/// <param name="logger">Where events are logged.</param>
+	/// <param name="metrics">Where event gauges are recorded.</param>
 	public DefaultPolicyEventHandler(ILogger<DefaultPolicyEventHandler> logger, IApiClientMetrics metrics)
 	{
 		_logger = logger;
 		_metrics = metrics;
 	}
 
+	/// <inheritdoc/>
 	public ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ClientPolicyOptions clientPolicyOptions)
 	{
 		string? metricsPrefix = clientPolicyOptions.MetricsPrefix;

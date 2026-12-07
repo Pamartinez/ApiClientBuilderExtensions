@@ -32,15 +32,19 @@ public sealed class DiagnosticsApiClientMetrics : IApiClientMetrics, IDisposable
 		_meter = meterFactory?.Create(MeterName) ?? new Meter(MeterName);
 	}
 
+	/// <inheritdoc/>
 	public void Counter(string name, long value, params string[] tags) =>
 		_counters.GetOrAdd(name, n => _meter.CreateCounter<long>(n)).Add(value, ToTagList(tags));
 
+	/// <inheritdoc/>
 	public void Gauge(string name, double value, params string[] tags) =>
 		_gauges.GetOrAdd(name, n => _meter.CreateGauge<double>(n)).Record(value, ToTagList(tags));
 
+	/// <inheritdoc/>
 	public void Timer(string name, double milliseconds, params string[] tags) =>
 		_timers.GetOrAdd(name, n => _meter.CreateHistogram<double>(n, "ms")).Record(milliseconds, ToTagList(tags));
 
+	/// <summary>Disposes the meter if this instance created it; a meter from <see cref="IMeterFactory"/> is left to the factory.</summary>
 	public void Dispose()
 	{
 		if (_ownsMeter) _meter.Dispose();
