@@ -53,5 +53,9 @@ jobs:
         with:
           user: PAMartinez
 
+      # dotnet nuget push can't expand "artifacts/*.nupkg" on Windows, so let bash do it. The .snupkg goes up with its .nupkg.
       - name: Push to nuget.org
-        run: dotnet nuget push "artifacts/*.nupkg" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        run: |
+          for package in artifacts/*.nupkg; do
+            dotnet nuget push "$package" --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          done
