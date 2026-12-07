@@ -8,6 +8,14 @@ so existing appsettings keep working.
 
 Targets `net8.0`, `net9.0` and `net10.0`. `Microsoft.Extensions.Http.Resilience` does not support .NET Framework.
 
+## Install
+
+Install the [NuGet package](https://www.nuget.org/packages/ApiClientBuilderExtensions):
+
+```bash
+dotnet add package ApiClientBuilderExtensions
+```
+
 ## Usage
 
 ```csharp
