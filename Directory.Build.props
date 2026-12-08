@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Version>1.0.0</Version>
+    <Version>2.0.0-beta.1</Version>
     <Authors>Pablo Martinez</Authors>
     <Copyright>Copyright (c) 2026 Pablo Martinez</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
@@ -17,6 +17,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageIcon>icon.png</PackageIcon>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>2.0 has breaking changes from 1.x: the ClientPolicy section is replaced by Resilience, with one object per Polly strategy; ClientPolicyOptions is replaced by ResilienceOptions; IPolicyEventHandler.HandleEventAsync now takes ResilienceOptions. A 1.x config fails at startup until migrated. See the README's "Breaking changes from 1.x".</PackageReleaseNotes>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>

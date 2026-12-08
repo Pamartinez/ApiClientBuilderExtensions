@@ -12,7 +12,7 @@ public interface IPolicyEventHandler
 	/// </summary>
 	/// <param name="evt">The event that happened.</param>
 	/// <param name="args">Details of the call: operation key, retry number and outcome.</param>
-	/// <param name="clientPolicyOptions">The policy settings of the client that raised the event.</param>
+	/// <param name="resilienceOptions">The resilience settings of the client that raised the event.</param>
 	/// <returns>A task that completes when the event is handled.</returns>
-	ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ClientPolicyOptions clientPolicyOptions);
+	ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ResilienceOptions resilienceOptions);
 }

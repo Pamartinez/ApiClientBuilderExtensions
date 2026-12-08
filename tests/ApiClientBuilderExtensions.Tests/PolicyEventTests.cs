@@ -32,8 +32,7 @@ public class PolicyEventTests : ApiClientTestBase
 	public async Task Retries_report_the_first_failure_with_retry_number()
 	{
 		var metrics = new FakeApiClientMetrics();
-		var config = Config(("ClientPolicy:MaxRetries", "2"), ("ClientPolicy:InitialRetryDelay", "00:00:00.010"),
-			("ClientPolicy:ExceptionsAllowedBeforeBreaking", "100"), ("ClientPolicy:MetricsPrefix", "Test"));
+		var config = Config(("Resilience:Retry:MaxRetryAttempts", "2"), ("Resilience:Retry:Delay", "00:00:00.010"), ("Resilience:MetricsPrefix", "Test"));
 		using var provider = BuildProvider(config, Respond(HttpStatusCode.TooManyRequests, HttpStatusCode.ServiceUnavailable), metrics,
 			r => r.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable);
 
@@ -46,7 +45,7 @@ public class PolicyEventTests : ApiClientTestBase
 	public async Task Opening_the_circuit_is_reported()
 	{
 		var metrics = new FakeApiClientMetrics();
-		var config = Config(("ClientPolicy:InitialRetryDelay", "00:00:05"), ("ClientPolicy:ExceptionsAllowedBeforeBreaking", "2"), ("ClientPolicy:MetricsPrefix", "Test"));
+		var config = Config(("Resilience:CircuitBreaker:FailureRatio", "1"), ("Resilience:CircuitBreaker:MinimumThroughput", "2"), ("Resilience:CircuitBreaker:BreakDuration", "00:00:05"), ("Resilience:MetricsPrefix", "Test"));
 		using var provider = BuildProvider(config, Respond(HttpStatusCode.TooManyRequests), metrics);
 		var client = CreateClient(provider);
 
@@ -61,7 +60,7 @@ public class PolicyEventTests : ApiClientTestBase
 	public async Task Timeouts_are_reported()
 	{
 		var metrics = new FakeApiClientMetrics();
-		var config = Config(("ClientPolicy:Timeout", "00:00:00.050"), ("ClientPolicy:MetricsPrefix", "Test"));
+		var config = Config(("Resilience:Timeout:Timeout", "00:00:00.050"), ("Resilience:MetricsPrefix", "Test"));
 		using var provider = BuildProvider(config, Delay(System.TimeSpan.FromSeconds(5)), metrics);
 
 		await Assert.ThrowsAnyAsync<System.Exception>(() => GetAsync(CreateClient(provider)));
@@ -75,7 +74,7 @@ public class PolicyEventTests : ApiClientTestBase
 		var metrics = new FakeApiClientMetrics();
 		var handler = new DefaultPolicyEventHandler(NullLogger<DefaultPolicyEventHandler>.Instance, metrics);
 
-		await handler.HandleEventAsync(PolicyEvent.CircuitBroken, new PolicyEventArgs("op", Outcome: Outcome.FromResult(new HttpResponseMessage())), new ClientPolicyOptions { MetricsPrefix = " " });
+		await handler.HandleEventAsync(PolicyEvent.CircuitBroken, new PolicyEventArgs("op", Outcome: Outcome.FromResult(new HttpResponseMessage())), new ResilienceOptions { MetricsPrefix = " " });
 
 		Assert.Empty(metrics.Gauges);
 	}
@@ -86,7 +85,7 @@ public class PolicyEventTests : ApiClientTestBase
 		var metrics = new FakeApiClientMetrics();
 		var handler = new DefaultPolicyEventHandler(NullLogger<DefaultPolicyEventHandler>.Instance, metrics);
 
-		await handler.HandleEventAsync(PolicyEvent.WaitRetry, new PolicyEventArgs(null, 1, Outcome.FromException<HttpResponseMessage>(new BrokenCircuitException())), new ClientPolicyOptions { MetricsPrefix = "Test" });
+		await handler.HandleEventAsync(PolicyEvent.WaitRetry, new PolicyEventArgs(null, 1, Outcome.FromException<HttpResponseMessage>(new BrokenCircuitException())), new ResilienceOptions { MetricsPrefix = "Test" });
 
 		Assert.Equal(["Test.Polly.WaitRetry.Polly.CircuitBreaker.BrokenCircuitException.RT-1"], metrics.Gauges);
 	}

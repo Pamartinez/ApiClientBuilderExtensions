@@ -19,9 +19,8 @@ public class EdgeCaseTests : ApiClientTestBase
 {
 	private static readonly (string, string)[] Retry3 =
 	[
-		("ClientPolicy:MaxRetries", "3"),
-		("ClientPolicy:InitialRetryDelay", "00:00:00.010"),
-		("ClientPolicy:ExceptionsAllowedBeforeBreaking", "100")
+		("Resilience:Retry:MaxRetryAttempts", "3"),
+		("Resilience:Retry:Delay", "00:00:00.010")
 	];
 
 	// ---------- Registration combinations ----------
@@ -73,7 +72,7 @@ public class EdgeCaseTests : ApiClientTestBase
 		var services = new ServiceCollection();
 		services.AddLogging();
 		services.AddHttpClient(ClientName).ConfigurePrimaryHttpMessageHandler(() => Respond(HttpStatusCode.TooManyRequests, HttpStatusCode.OK))
-			.AddApiClient(Config([.. Retry3, ("ClientPolicy:MetricsPrefix", "Qa")]));
+			.AddApiClient(Config([.. Retry3, ("Resilience:MetricsPrefix", "Qa")]));
 		services.AddSingleton<IApiClientMetrics>(metrics);
 		using var provider = services.BuildServiceProvider();
 
@@ -87,7 +86,7 @@ public class EdgeCaseTests : ApiClientTestBase
 	{
 		var services = new ServiceCollection();
 		services.AddLogging();
-		var breakAfterTwo = Config(("ClientPolicy:InitialRetryDelay", "00:00:05"), ("ClientPolicy:ExceptionsAllowedBeforeBreaking", "2"));
+		var breakAfterTwo = Config(("Resilience:CircuitBreaker:FailureRatio", "1"), ("Resilience:CircuitBreaker:MinimumThroughput", "2"), ("Resilience:CircuitBreaker:BreakDuration", "00:00:05"));
 		services.AddHttpClient("a").ConfigurePrimaryHttpMessageHandler(() => Respond(HttpStatusCode.TooManyRequests)).AddApiClient(breakAfterTwo);
 		services.AddHttpClient("b").ConfigurePrimaryHttpMessageHandler(() => Respond(HttpStatusCode.OK)).AddApiClient(breakAfterTwo);
 		using var provider = services.BuildServiceProvider();
@@ -108,7 +107,7 @@ public class EdgeCaseTests : ApiClientTestBase
 		var handler = Respond(HttpStatusCode.TooManyRequests);
 		services.AddHttpClient(ClientName).ConfigurePrimaryHttpMessageHandler(() => handler)
 			.SetHandlerLifetime(TimeSpan.FromSeconds(1))
-			.AddApiClient(Config(("ClientPolicy:InitialRetryDelay", "00:00:10"), ("ClientPolicy:ExceptionsAllowedBeforeBreaking", "2")));
+			.AddApiClient(Config(("Resilience:CircuitBreaker:FailureRatio", "1"), ("Resilience:CircuitBreaker:MinimumThroughput", "2"), ("Resilience:CircuitBreaker:BreakDuration", "00:00:10")));
 		using var provider = services.BuildServiceProvider();
 
 		await GetAsync(CreateClient(provider));
@@ -121,14 +120,27 @@ public class EdgeCaseTests : ApiClientTestBase
 	// ---------- Bad or extreme configuration ----------
 
 	[Theory]
-	[InlineData("ClientPolicy:Timeout", "00:00:00.001")]
-	[InlineData("ClientPolicy:Timeout", "-00:00:01")]
-	[InlineData("ClientPolicy:Timeout", "2.00:00:00")]
-	[InlineData("ClientPolicy:InitialRetryDelay", "-00:00:01")]
-	[InlineData("ClientPolicy:InitialRetryDelay", "2.00:00:00")]
+	[InlineData("Resilience:Timeout:Timeout", "00:00:00.001")]
+	[InlineData("Resilience:Timeout:Timeout", "-00:00:01")]
+	[InlineData("Resilience:Timeout:Timeout", "2.00:00:00")]
+	[InlineData("Resilience:Retry:MaxRetryAttempts", "0")]
+	[InlineData("Resilience:Retry:MaxRetryAttempts", "-1")]
+	[InlineData("Resilience:Retry:Delay", "-00:00:01")]
+	[InlineData("Resilience:Retry:Delay", "2.00:00:00")]
+	[InlineData("Resilience:Retry:Enabled", "yes")]
+	[InlineData("Resilience:CircuitBreaker:FailureRatio", "-0.5")]
+	[InlineData("Resilience:CircuitBreaker:FailureRatio", "1.5")]
+	[InlineData("Resilience:CircuitBreaker:FailureRatio", "NaN")]
+	[InlineData("Resilience:CircuitBreaker:MinimumThroughput", "1")]
+	[InlineData("Resilience:CircuitBreaker:SamplingDuration", "00:00:00.100")]
+	[InlineData("Resilience:CircuitBreaker:SamplingDuration", "2.00:00:00")]
+	[InlineData("Resilience:CircuitBreaker:BreakDuration", "00:00:00.100")]
+	[InlineData("Resilience:CircuitBreaker:BreakDuration", "2.00:00:00")]
+	[InlineData("Resilience:ConcurrencyLimiter:PermitLimit", "0")]
+	[InlineData("Resilience:ConcurrencyLimiter:QueueLimit", "-3")]
 	public async Task Out_of_range_policy_values_fail_with_clear_error_at_startup(string key, string value)
 	{
-		var settings = key.EndsWith("InitialRetryDelay") ? new[] { (key, value), ("ClientPolicy:MaxRetries", "1") } : new[] { (key, value) };
+		var settings = new[] { (key, value) };
 
 		// Reasonable expectation: a bad setting is rejected when AddApiClient reads it, not on the first HTTP call.
 		var ex = Record.Exception(() => BuildProvider(Config(settings), Respond(HttpStatusCode.OK)));
@@ -141,7 +153,7 @@ public class EdgeCaseTests : ApiClientTestBase
 	}
 
 	[Theory]
-	[InlineData("ClientPolicy:MaxRetries", "abc")]
+	[InlineData("Resilience:Retry:MaxRetryAttempts", "abc")]
 	[InlineData("Client:Timeout", "soon")]
 	public void Unparseable_values_fail_at_registration(string key, string value) =>
 		Assert.ThrowsAny<Exception>(() => BuildProvider(Config((key, value)), Respond(HttpStatusCode.OK)));
@@ -163,23 +175,10 @@ public class EdgeCaseTests : ApiClientTestBase
 	}
 
 	[Fact]
-	public async Task Negative_queue_and_retries_are_treated_as_zero()
-	{
-		var handler = Respond(HttpStatusCode.TooManyRequests);
-		var config = Config(("ClientPolicy:MaxRetries", "-1"), ("ClientPolicy:InitialRetryDelay", "00:00:00.010"),
-			("ClientPolicy:MaxParallelization", "1"), ("ClientPolicy:MaxQueuingActions", "-3"));
-		using var provider = BuildProvider(config, handler);
-
-		await GetAsync(CreateClient(provider));
-
-		Assert.Equal(1, handler.Calls);
-	}
-
-	[Fact]
 	public async Task Huge_max_retries_with_long_delay_is_bounded_by_HttpClient_timeout()
 	{
-		var config = Config(("ClientPolicy:MaxRetries", int.MaxValue.ToString()), ("ClientPolicy:InitialRetryDelay", "00:00:00.010"),
-			("ClientPolicy:ExceptionsAllowedBeforeBreaking", "1000000"), ("Client:Timeout", "00:00:00.500"));
+		var config = Config(("Resilience:Retry:MaxRetryAttempts", int.MaxValue.ToString()), ("Resilience:Retry:Delay", "00:00:00.010"),
+			("Client:Timeout", "00:00:00.500"));
 		using var provider = BuildProvider(config, Respond(HttpStatusCode.TooManyRequests));
 
 		var ex = await Record.ExceptionAsync(() => GetAsync(CreateClient(provider)));
@@ -188,9 +187,9 @@ public class EdgeCaseTests : ApiClientTestBase
 	}
 
 	[Fact]
-	public void Policy_section_with_only_metrics_prefix_adds_nothing()
+	public void Resilience_section_with_only_metrics_prefix_adds_nothing()
 	{
-		using var provider = BuildProvider(Config(("ClientPolicy:MetricsPrefix", "Qa")), Respond(HttpStatusCode.OK));
+		using var provider = BuildProvider(Config(("Resilience:MetricsPrefix", "Qa")), Respond(HttpStatusCode.OK));
 		Assert.NotNull(CreateClient(provider));
 	}
 
@@ -233,7 +232,7 @@ public class EdgeCaseTests : ApiClientTestBase
 	[Fact]
 	public async Task Circuit_breaker_toggle_that_throws_does_not_break_the_call()
 	{
-		var config = Config(("ClientPolicy:InitialRetryDelay", "00:00:05"));
+		var config = Config(("Resilience:CircuitBreaker:BreakDuration", "00:00:05"));
 		using var provider = BuildProvider(config, Respond(HttpStatusCode.OK), circuitBreakerEnabled: _ => throw new InvalidOperationException("toggle service down"));
 
 		var ex = await Record.ExceptionAsync(() => GetAsync(CreateClient(provider)));
@@ -245,7 +244,7 @@ public class EdgeCaseTests : ApiClientTestBase
 	public async Task Caller_cancellation_is_not_retried()
 	{
 		var handler = Delay(TimeSpan.FromSeconds(5));
-		using var provider = BuildProvider(Config([.. Retry3, ("ClientPolicy:Timeout", "00:00:10")]), handler);
+		using var provider = BuildProvider(Config([.. Retry3, ("Resilience:Timeout:Timeout", "00:00:10")]), handler);
 		using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
 
 		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CreateClient(provider).GetAsync("http://localhost/x", cts.Token));
@@ -326,7 +325,7 @@ public class EdgeCaseTests : ApiClientTestBase
 	public async Task Concurrency_limiter_is_shared_across_client_instances()
 	{
 		var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-		using var provider = BuildProvider(Config(("ClientPolicy:MaxParallelization", "1")), new FakeHttpMessageHandler((_, _) => release.Task));
+		using var provider = BuildProvider(Config(("Resilience:ConcurrencyLimiter:PermitLimit", "1")), new FakeHttpMessageHandler((_, _) => release.Task));
 
 		var first = GetAsync(CreateClient(provider));
 		var ex = await Record.ExceptionAsync(() => GetAsync(CreateClient(provider)));
@@ -343,7 +342,7 @@ public class EdgeCaseTests : ApiClientTestBase
 
 	private sealed class ThrowingEventHandler : IPolicyEventHandler
 	{
-		public ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ClientPolicyOptions options) => throw new InvalidOperationException("metrics backend down");
+		public ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ResilienceOptions options) => throw new InvalidOperationException("metrics backend down");
 	}
 
 	private sealed class BodyCapturingHandler(Action<long?> capture) : DelegatingHandler

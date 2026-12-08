@@ -43,9 +43,7 @@ public class ResponseLoggingHandler<T> : DelegatingHandler
 		var stopwatch = Stopwatch.StartNew();
 		var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-		string? responseContent = response.Content == null
-			? null
-			: await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+		string responseContent = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
 		_logger.Log(_logLevel, "Request: {RequestUriPathAndQuery}, Status: {StatusCode}, Millis: {durationMillis}, Response: {ResponseContent}",
 			request.RequestUri?.PathAndQuery, (int) response.StatusCode, stopwatch.ElapsedMilliseconds, responseContent);

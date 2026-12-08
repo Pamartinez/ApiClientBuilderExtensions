@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Threading.RateLimiting;
 using System.Threading.Tasks;
 using ApiClientBuilderExtensions;
 using ApiClientBuilderExtensions.Resilience;
@@ -11,7 +11,6 @@ using ApiClientBuilderExtensions.Metrics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Polly;
 using Polly.CircuitBreaker;
 using Polly.RateLimiting;
@@ -27,10 +26,8 @@ public static class IHttpClientBuilderExtensions
 {
 	internal const string ResilienceHandlerName = "ApiClient";
 	internal const string LoggerCategory = "ApiClientBuilderExtensions";
+	internal const string ResilienceSectionName = "Resilience";
 
-	// Polly v8 limits.
-	internal static readonly TimeSpan MinimumBreakDuration = TimeSpan.FromMilliseconds(500);
-	internal static readonly TimeSpan MinimumTimeout = TimeSpan.FromMilliseconds(10);
 	internal static readonly TimeSpan MaximumDelay = TimeSpan.FromDays(1);
 
 	private static readonly ResiliencePropertyKey<Outcome<HttpResponseMessage>> FirstOutcomeKey = new("ApiClientBuilderExtensions.FirstOutcome");
@@ -41,7 +38,8 @@ public static class IHttpClientBuilderExtensions
 	/// <param name="httpClientBuilder">The builder for the web service client.</param>
 	/// <param name="configuration">
 	///     The configuration for the client. The <c>Client</c> section is bound to <see cref="ClientOptions"/>
-	///     and the <c>ClientPolicy</c> section to <see cref="ClientPolicyOptions"/>; a missing section is skipped.
+	///     and the <c>Resilience</c> section to <see cref="ResilienceOptions"/>, merged over the shared defaults from
+	///     <see cref="IServiceCollectionExtensions.AddApiClientDefaults"/>; a missing section is skipped.
 	/// </param>
 	/// <param name="rateLimitedResponsePredicate">
 	///     Decides whether a response is rate limited, which triggers retries and the circuit breaker. Defaults to HTTP 429.
@@ -50,6 +48,7 @@ public static class IHttpClientBuilderExtensions
 	/// <param name="circuitBreakerEnabled">
 	///     Evaluated per request to decide whether the circuit breaker is active. When it returns false the breaker is bypassed,
 	///     even if it is open. When null (default) the breaker is always active. If it throws, the breaker stays active. Useful with a launch toggle.
+	///     Has no effect when the client has no circuit breaker.
 	/// </param>
 	/// <returns>The <see cref="IHttpClientBuilder"/> for method chaining.</returns>
 	/// <remarks>
@@ -70,9 +69,12 @@ public static class IHttpClientBuilderExtensions
 		var clientOptions = clientSection.Get<ClientOptions>();
 		if (clientOptions != null) ValidateClientOptions(clientOptions, clientSection.Path);
 
-		var policySection = configuration.GetSection("ClientPolicy");
-		var clientPolicyOptions = policySection.Get<ClientPolicyOptions>();
-		if (clientPolicyOptions != null) ValidateClientPolicyOptions(clientPolicyOptions, policySection.Path);
+		var oldSection = configuration.GetSection("ClientPolicy");
+		if (oldSection.Exists())
+			throw new InvalidOperationException($"{oldSection.Path} is no longer read: version 2 renamed it to Resilience, with one object per strategy. See \"Breaking changes from 1.x\" in the README.");
+
+		var resilienceSection = configuration.GetSection(ResilienceSectionName);
+		var resilienceOptions = ReadResilienceOptions(httpClientBuilder.Services, resilienceSection);
 
 		RegisterClientName(httpClientBuilder);
 
@@ -83,10 +85,10 @@ public static class IHttpClientBuilderExtensions
 
 		if (clientOptions != null) UseClientOptions(httpClientBuilder, clientOptions);
 
-		if (clientPolicyOptions != null)
+		if (resilienceOptions != null)
 		{
-			clientPolicyOptions.RateLimitedResponsePredicate = rateLimitedResponsePredicate;
-			UseClientPolicyOptions(httpClientBuilder, clientPolicyOptions, circuitBreakerEnabled);
+			resilienceOptions.RateLimitedResponsePredicate = rateLimitedResponsePredicate;
+			UseResilienceOptions(httpClientBuilder, resilienceOptions, circuitBreakerEnabled);
 		}
 
 		return httpClientBuilder;
@@ -117,27 +119,74 @@ public static class IHttpClientBuilderExtensions
 			if (clientOptions.Timeout != default) hc.Timeout = clientOptions.Timeout;
 		});
 
-	internal static IHttpClientBuilder UseClientPolicyOptions(
+	// The client's values are laid over the shared defaults key by key, so a client only lists what it changes.
+	internal static ResilienceOptions? ReadResilienceOptions(IServiceCollection services, IConfigurationSection section)
+	{
+		var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+		var defaults = ApiClientDefaults.Find(services);
+		if (defaults != null)
+			foreach (var (key, value) in defaults.Values)
+				merged[key] = value;
+
+		foreach (var (key, value) in section.AsEnumerable(makePathsRelative: true))
+			if (value != null || !merged.ContainsKey(key))
+				merged[key] = value;
+
+		if (merged.Count == 0) return null;
+
+		var config = new ConfigurationBuilder().AddInMemoryCollection(merged).Build();
+		var options = new ResilienceOptions();
+		try
+		{
+			config.Bind(options);
+		}
+		catch (InvalidOperationException ex)
+		{
+			// The binder sees only the merged copy, so its paths lack the client's section.
+			throw new InvalidOperationException(ex.Message.Replace(" at '", $" at '{section.Path}:"), ex);
+		}
+
+		// An empty object ("Retry": {}) binds to null, but still means "on, with Polly's defaults".
+		options.Retry = Strategy(options.Retry, config, merged, nameof(ResilienceOptions.Retry), section.Path);
+		options.CircuitBreaker = Strategy(options.CircuitBreaker, config, merged, nameof(ResilienceOptions.CircuitBreaker), section.Path);
+		options.Timeout = Strategy(options.Timeout, config, merged, nameof(ResilienceOptions.Timeout), section.Path);
+		options.ConcurrencyLimiter = Strategy(options.ConcurrencyLimiter, config, merged, nameof(ResilienceOptions.ConcurrencyLimiter), section.Path);
+
+		ValidateResilienceOptions(options, section.Path);
+		return options;
+	}
+
+	private static T? Strategy<T>(T? bound, IConfiguration config, Dictionary<string, string?> merged, string name, string path) where T : class, new()
+	{
+		if (!merged.ContainsKey(name)) return null;
+
+		string enabled = config[$"{name}:Enabled"] ?? bool.TrueString;
+		if (!bool.TryParse(enabled, out bool on))
+			throw new InvalidOperationException($"{path}:{name}:Enabled must be true or false, but was '{enabled}'.");
+
+		return on ? bound ?? new T() : null;
+	}
+
+	internal static IHttpClientBuilder UseResilienceOptions(
 		IHttpClientBuilder httpClientBuilder,
-		ClientPolicyOptions options,
+		ResilienceOptions options,
 		Func<IServiceProvider, bool>? circuitBreakerEnabled = null)
 	{
-		bool useRetryAndBreaker = options.InitialRetryDelay != default;
-		if (!useRetryAndBreaker && options.MaxParallelization <= 0 && options.Timeout == default) return httpClientBuilder;
+		if (options.Retry == null && options.CircuitBreaker == null && options.Timeout == null && options.ConcurrencyLimiter == null) return httpClientBuilder;
 
 		var isRateLimited = options.RateLimitedResponsePredicate ??= static m => m.StatusCode == HttpStatusCode.TooManyRequests;
 
 		httpClientBuilder.AddResilienceHandler(ResilienceHandlerName, (pipeline, context) =>
 		{
-			var logger = context.ServiceProvider.GetService<ILoggerFactory>()?.CreateLogger(LoggerCategory) ?? NullLogger.Instance;
+			var logger = context.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(LoggerCategory);
 			var eventHandler = new SafePolicyEventHandler(context.ServiceProvider.GetRequiredService<IPolicyEventHandler>(), logger);
 
-			if (useRetryAndBreaker)
-			{
-				if (options.MaxRetries > 0) pipeline.AddRetry(CreateRetryOptions(options, isRateLimited, eventHandler));
+			if (options.Retry != null) pipeline.AddRetry(ConfigureRetry(options.Retry, options, isRateLimited, eventHandler));
 
+			if (options.CircuitBreaker != null)
+			{
 				var breaker = new ResiliencePipelineBuilder<HttpResponseMessage>()
-					.AddCircuitBreaker(CreateCircuitBreakerOptions(options, isRateLimited, eventHandler))
+					.AddCircuitBreaker(ConfigureCircuitBreaker(options.CircuitBreaker, options, isRateLimited, eventHandler))
 					.Build();
 
 				if (circuitBreakerEnabled == null)
@@ -146,23 +195,18 @@ public static class IHttpClientBuilderExtensions
 					pipeline.AddStrategy(_ => new ToggleStrategy(breaker, () => IsCircuitBreakerEnabled(circuitBreakerEnabled, context.ServiceProvider, logger)), new ToggleStrategyOptions());
 			}
 
-			if (options.MaxParallelization > 0)
+			if (options.ConcurrencyLimiter != null)
 				pipeline.AddRateLimiter(new RateLimiterStrategyOptions
 				{
-					DefaultRateLimiterOptions = new ConcurrencyLimiterOptions
-					{
-						PermitLimit = options.MaxParallelization,
-						QueueLimit = Math.Max(0, options.MaxQueuingActions)
-					},
+					DefaultRateLimiterOptions = options.ConcurrencyLimiter,
 					OnRejected = args => eventHandler.HandleEventAsync(PolicyEvent.BulkheadRejected, new PolicyEventArgs(args.Context.OperationKey), options)
 				});
 
-			if (options.Timeout != default)
-				pipeline.AddTimeout(new TimeoutStrategyOptions
-				{
-					Timeout = options.Timeout,
-					OnTimeout = args => eventHandler.HandleEventAsync(PolicyEvent.Timeout, new PolicyEventArgs(args.Context.OperationKey), options)
-				});
+			if (options.Timeout != null)
+			{
+				options.Timeout.OnTimeout = args => eventHandler.HandleEventAsync(PolicyEvent.Timeout, new PolicyEventArgs(args.Context.OperationKey), options);
+				pipeline.AddTimeout(options.Timeout);
+			}
 		});
 
 		return httpClientBuilder;
@@ -179,22 +223,36 @@ public static class IHttpClientBuilderExtensions
 			throw new InvalidOperationException($"{path}:Timeout must be positive and at most {TimeSpan.FromMilliseconds(int.MaxValue)}, but was {timeout}.");
 	}
 
-	internal static void ValidateClientPolicyOptions(ClientPolicyOptions options, string path)
+	// Polly checks these when the pipeline is first built, on the first request; checking here fails at startup instead.
+	internal static void ValidateResilienceOptions(ResilienceOptions options, string path)
 	{
-		if (options.Timeout != default && (options.Timeout < MinimumTimeout || options.Timeout > MaximumDelay))
-			throw new InvalidOperationException($"{path}:Timeout must be between {MinimumTimeout} and {MaximumDelay}, but was {options.Timeout}.");
+		ValidateAttributes(options.Retry, $"{path}:{nameof(options.Retry)}");
+		ValidateAttributes(options.CircuitBreaker, $"{path}:{nameof(options.CircuitBreaker)}");
+		ValidateAttributes(options.Timeout, $"{path}:{nameof(options.Timeout)}");
 
-		if (options.InitialRetryDelay != default && (options.InitialRetryDelay < TimeSpan.Zero || options.InitialRetryDelay > MaximumDelay))
-			throw new InvalidOperationException($"{path}:InitialRetryDelay must be between {TimeSpan.Zero} and {MaximumDelay}, but was {options.InitialRetryDelay}.");
+		if (options.ConcurrencyLimiter is { } limiter)
+		{
+			if (limiter.PermitLimit <= 0)
+				throw new InvalidOperationException($"{path}:ConcurrencyLimiter:PermitLimit must be above 0, but was {limiter.PermitLimit}.");
+			if (limiter.QueueLimit < 0)
+				throw new InvalidOperationException($"{path}:ConcurrencyLimiter:QueueLimit must be 0 or more, but was {limiter.QueueLimit}.");
+		}
 	}
 
-	// Two resilience handlers on one client multiply retries (MaxRetries 3 becomes 16 calls), so a second call is refused.
+	private static void ValidateAttributes(object? options, string path)
+	{
+		if (options == null) return;
+
+		var results = new List<ValidationResult>();
+		if (Validator.TryValidateObject(options, new ValidationContext(options), results, validateAllProperties: true)) return;
+
+		throw new InvalidOperationException($"{path}: {string.Join(" ", results.Select(r => r.ErrorMessage))}");
+	}
+
+	// Two resilience handlers on one client multiply retries (MaxRetryAttempts 3 becomes 16 calls), so a second call is refused.
 	private static void RegisterClientName(IHttpClientBuilder httpClientBuilder)
 	{
-		var registered = httpClientBuilder.Services
-			.Select(d => d.ImplementationInstance)
-			.OfType<ApiClientNames>()
-			.FirstOrDefault();
+		var registered = ApiClientNames.Find(httpClientBuilder.Services);
 
 		if (registered == null)
 		{
@@ -219,68 +277,53 @@ public static class IHttpClientBuilderExtensions
 		}
 	}
 
-	private static RetryStrategyOptions<HttpResponseMessage> CreateRetryOptions(
-		ClientPolicyOptions options,
+	private static RetryStrategyOptions<HttpResponseMessage> ConfigureRetry(
+		RetryStrategyOptions<HttpResponseMessage> retry,
+		ResilienceOptions options,
 		Func<HttpResponseMessage, bool> isRateLimited,
-		IPolicyEventHandler eventHandler) =>
-		new()
+		IPolicyEventHandler eventHandler)
+	{
+		retry.DelayGenerator = args => new ValueTask<TimeSpan?>(GetRetryAfter(args.Outcome.Result));
+		retry.ShouldHandle = args => new ValueTask<bool>(
+			args.Outcome.Exception is BrokenCircuitException or TimeoutRejectedException ||
+			(args.Outcome.Result != null && isRateLimited(args.Outcome.Result)));
+		retry.OnRetry = args =>
 		{
-			MaxRetryAttempts = options.MaxRetries,
-			Delay = options.InitialRetryDelay,
-			BackoffType = DelayBackoffType.Exponential,
-			UseJitter = false,
-			DelayGenerator = args => new ValueTask<TimeSpan?>(GetRetryAfter(args.Outcome.Result)),
-			ShouldHandle = args => new ValueTask<bool>(
-				args.Outcome.Exception is BrokenCircuitException or TimeoutRejectedException ||
-				(args.Outcome.Result != null && isRateLimited(args.Outcome.Result))),
-			OnRetry = args =>
+			var properties = args.Context.Properties;
+			if (!properties.TryGetValue(FirstOutcomeKey, out var first))
 			{
-				var properties = args.Context.Properties;
-				if (!properties.TryGetValue(FirstOutcomeKey, out var first))
-				{
-					first = args.Outcome;
-					properties.Set(FirstOutcomeKey, first);
-				}
-
-				return eventHandler.HandleEventAsync(PolicyEvent.WaitRetry, new PolicyEventArgs(args.Context.OperationKey, args.AttemptNumber + 1, first), options);
+				first = args.Outcome;
+				properties.Set(FirstOutcomeKey, first);
 			}
+
+			return eventHandler.HandleEventAsync(PolicyEvent.WaitRetry, new PolicyEventArgs(args.Context.OperationKey, args.AttemptNumber + 1, first), options);
 		};
 
-	// null falls back to the exponential backoff.
+		return retry;
+	}
+
+	// null falls back to the configured backoff.
 	internal static TimeSpan? GetRetryAfter(HttpResponseMessage? response)
 	{
 		var retryAfter = response?.Headers.RetryAfter;
-		var delay = retryAfter?.Delta ?? retryAfter?.Date - DateTimeOffset.UtcNow;
-		if (delay == null) return null;
+		if ((retryAfter?.Delta ?? retryAfter?.Date - DateTimeOffset.UtcNow) is not TimeSpan delay) return null;
 
 		return delay < TimeSpan.Zero ? TimeSpan.Zero : delay > MaximumDelay ? MaximumDelay : delay;
 	}
 
-	// Polly v8 has no consecutive-failure breaker; a 100% failure ratio over ExceptionsAllowedBeforeBreaking calls is the closest match.
-	private static CircuitBreakerStrategyOptions<HttpResponseMessage> CreateCircuitBreakerOptions(
-		ClientPolicyOptions options,
+	private static CircuitBreakerStrategyOptions<HttpResponseMessage> ConfigureCircuitBreaker(
+		CircuitBreakerStrategyOptions<HttpResponseMessage> breaker,
+		ResilienceOptions options,
 		Func<HttpResponseMessage, bool> isRateLimited,
-		IPolicyEventHandler eventHandler) =>
-		new()
-		{
-			FailureRatio = 1.0,
-			MinimumThroughput = Math.Max(2, options.ExceptionsAllowedBeforeBreaking),
-			BreakDuration = options.InitialRetryDelay < MinimumBreakDuration ? MinimumBreakDuration : options.InitialRetryDelay,
-			ShouldHandle = args => new ValueTask<bool>(
-				args.Outcome.Exception is HttpRequestException ||
-				(args.Outcome.Result != null && isRateLimited(args.Outcome.Result))),
-			OnOpened = args => eventHandler.HandleEventAsync(PolicyEvent.CircuitBroken, new PolicyEventArgs(args.Context.OperationKey, Outcome: args.Outcome), options),
-			OnClosed = args => eventHandler.HandleEventAsync(PolicyEvent.CircuitClosed, new PolicyEventArgs(args.Context.OperationKey, Outcome: args.Outcome), options),
-			OnHalfOpened = args => eventHandler.HandleEventAsync(PolicyEvent.CircuitHalfOpen, new PolicyEventArgs(args.Context.OperationKey), options)
-		};
-
-	private sealed class ApiClientNames
+		IPolicyEventHandler eventHandler)
 	{
-		private readonly HashSet<string> _names = new(StringComparer.Ordinal);
+		breaker.ShouldHandle = args => new ValueTask<bool>(
+			args.Outcome.Exception is HttpRequestException ||
+			(args.Outcome.Result != null && isRateLimited(args.Outcome.Result)));
+		breaker.OnOpened = args => eventHandler.HandleEventAsync(PolicyEvent.CircuitBroken, new PolicyEventArgs(args.Context.OperationKey, Outcome: args.Outcome), options);
+		breaker.OnClosed = args => eventHandler.HandleEventAsync(PolicyEvent.CircuitClosed, new PolicyEventArgs(args.Context.OperationKey, Outcome: args.Outcome), options);
+		breaker.OnHalfOpened = args => eventHandler.HandleEventAsync(PolicyEvent.CircuitHalfOpen, new PolicyEventArgs(args.Context.OperationKey), options);
 
-		public bool Add(string name)
-		{
-			lock (_names) return _names.Add(name);
-		}
+		return breaker;
 	}
 }

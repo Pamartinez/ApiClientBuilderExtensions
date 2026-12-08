@@ -79,4 +79,28 @@ public class ResponseLoggingTests : ApiClientTestBase
 			if (message.StartsWith("Request: ", StringComparison.Ordinal)) logs.Enqueue((logLevel, message));
 		}
 	}
+
+	[Fact]
+	public async Task One_argument_constructor_logs_at_trace()
+	{
+		var logger = new ListLogger<ResponseLoggingTests>();
+		using var invoker = new HttpMessageInvoker(new ResponseLoggingHandler<ResponseLoggingTests>(logger) { InnerHandler = Respond(HttpStatusCode.OK) });
+
+		await invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://localhost/a?b=1"), default);
+
+		var (level, message) = Assert.Single(logger.Entries);
+		Assert.Equal(LogLevel.Trace, level);
+		Assert.Contains("Request: /a?b=1, Status: 200", message);
+	}
+
+	[Fact]
+	public async Task Request_without_uri_is_still_logged()
+	{
+		var logger = new ListLogger<ResponseLoggingTests>();
+		using var invoker = new HttpMessageInvoker(new ResponseLoggingHandler<ResponseLoggingTests>(logger, LogLevel.Debug) { InnerHandler = Respond(HttpStatusCode.NoContent) });
+
+		await invoker.SendAsync(new HttpRequestMessage(), default);
+
+		Assert.Contains("Status: 204", Assert.Single(logger.Entries).Message);
+	}
 }

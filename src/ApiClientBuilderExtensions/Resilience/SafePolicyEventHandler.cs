@@ -16,11 +16,11 @@ internal sealed class SafePolicyEventHandler : IPolicyEventHandler
 		_logger = logger;
 	}
 
-	public async ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ClientPolicyOptions clientPolicyOptions)
+	public async ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ResilienceOptions resilienceOptions)
 	{
 		try
 		{
-			await _inner.HandleEventAsync(evt, args, clientPolicyOptions).ConfigureAwait(false);
+			await _inner.HandleEventAsync(evt, args, resilienceOptions).ConfigureAwait(false);
 		}
 		catch (Exception ex)
 		{

@@ -153,8 +153,7 @@ public class DiagnosticsApiClientMetricsTests : ApiClientTestBase
 		services.AddApiClientMetrics();
 		services.AddHttpClient(ClientName)
 			.ConfigurePrimaryHttpMessageHandler(() => Respond(HttpStatusCode.TooManyRequests, HttpStatusCode.OK))
-			.AddApiClient(Config(("ClientPolicy:MaxRetries", "2"), ("ClientPolicy:InitialRetryDelay", "00:00:00.010"),
-				("ClientPolicy:ExceptionsAllowedBeforeBreaking", "100"), ("ClientPolicy:MetricsPrefix", "Orders")));
+			.AddApiClient(Config(("Resilience:Retry:MaxRetryAttempts", "2"), ("Resilience:Retry:Delay", "00:00:00.010"), ("Resilience:MetricsPrefix", "Orders")));
 		using var provider = services.BuildServiceProvider();
 		var factory = provider.GetRequiredService<IMeterFactory>();
 		var (listener, measurements) = Listen(m => m.Scope == factory);

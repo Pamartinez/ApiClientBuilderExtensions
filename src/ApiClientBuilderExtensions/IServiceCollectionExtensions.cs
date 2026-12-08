@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics.Metrics;
+using System.Linq;
 using System.Net.Http;
 using ApiClientBuilderExtensions;
 using ApiClientBuilderExtensions.Metrics;
@@ -23,7 +24,7 @@ public static class IServiceCollectionExtensions
 	/// <param name="services">The service collection.</param>
 	/// <param name="configuration">
 	///     The configuration for the client. The <c>Client</c> section is bound to <see cref="ClientOptions"/>
-	///     and the <c>ClientPolicy</c> section to <see cref="ClientPolicyOptions"/>.
+	///     and the <c>Resilience</c> section to <see cref="ResilienceOptions"/>.
 	/// </param>
 	/// <param name="configureClient">
 	///     Optionally configures the <see cref="HttpClient"/>, for example default headers. Runs after the <c>Client</c> section is applied,
@@ -60,8 +61,40 @@ public static class IServiceCollectionExtensions
 	}
 
 	/// <summary>
+	///     Sets shared <c>Resilience</c> settings for every client added afterwards with <c>AddApiClient</c>.
+	///     A client's own <c>Resilience</c> section is laid over them value by value, and <c>"Enabled": false</c> turns off a shared strategy.
+	/// </summary>
+	/// <param name="services">The service collection.</param>
+	/// <param name="resilienceSection">The shared settings, shaped like a client's <c>Resilience</c> section.</param>
+	/// <returns>The <see cref="IServiceCollection"/> for method chaining.</returns>
+	/// <exception cref="InvalidOperationException">It was already called, or <c>AddApiClient</c> ran before it.</exception>
+	/// <example>
+	///     <code>
+	///     services.AddApiClientDefaults(configuration.GetSection("Resilience"));
+	///     services.AddApiClient&lt;IOrdersClient, OrdersClient&gt;(configuration.GetSection("OrdersApi"));
+	///     </code>
+	/// </example>
+	public static IServiceCollection AddApiClientDefaults(this IServiceCollection services, IConfiguration resilienceSection)
+	{
+		ArgumentNullException.ThrowIfNull(services);
+		ArgumentNullException.ThrowIfNull(resilienceSection);
+
+		// Clients read their settings when AddApiClient runs, so later defaults would be silently ignored.
+		if (ApiClientNames.Find(services)?.Count > 0)
+			throw new InvalidOperationException("AddApiClientDefaults must be called before AddApiClient.");
+		if (ApiClientDefaults.Find(services) != null)
+			throw new InvalidOperationException("AddApiClientDefaults was already called.");
+
+		var values = resilienceSection.AsEnumerable(makePathsRelative: true)
+			.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+
+		services.AddSingleton(new ApiClientDefaults(values));
+		return services;
+	}
+
+	/// <summary>
 	///     Registers <see cref="DiagnosticsApiClientMetrics"/> as the <see cref="IApiClientMetrics"/>, which turns on resilience
-	///     metrics and logs for every client whose <c>ClientPolicy:MetricsPrefix</c> is set.
+	///     metrics and logs for every client whose <c>Resilience:MetricsPrefix</c> is set.
 	///     Does nothing if an <see cref="IApiClientMetrics"/> is already registered.
 	/// </summary>
 	/// <param name="services">The service collection.</param>

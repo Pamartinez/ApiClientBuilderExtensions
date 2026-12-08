@@ -7,7 +7,7 @@ namespace ApiClientBuilderExtensions.Resilience;
 
 /// <summary>
 ///     Logs each event and reports it as a gauge named <c>{MetricsPrefix}.Polly.{event}</c>.
-///     Does nothing when <see cref="ClientPolicyOptions.MetricsPrefix"/> is blank.
+///     Does nothing when <see cref="ResilienceOptions.MetricsPrefix"/> is blank.
 /// </summary>
 public sealed class DefaultPolicyEventHandler : IPolicyEventHandler
 {
@@ -26,9 +26,9 @@ public sealed class DefaultPolicyEventHandler : IPolicyEventHandler
 	}
 
 	/// <inheritdoc/>
-	public ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ClientPolicyOptions clientPolicyOptions)
+	public ValueTask HandleEventAsync(PolicyEvent evt, PolicyEventArgs args, ResilienceOptions resilienceOptions)
 	{
-		string? metricsPrefix = clientPolicyOptions.MetricsPrefix;
+		string? metricsPrefix = resilienceOptions.MetricsPrefix;
 		if (string.IsNullOrWhiteSpace(metricsPrefix)) return default;
 
 		string operationKey = args.OperationKey ?? "UnknownOperation";

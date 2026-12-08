@@ -68,7 +68,7 @@ public class AddApiClientServiceCollectionTests : ApiClientTestBase
 	public async Task Client_policy_section_is_applied()
 	{
 		var handler = Respond(HttpStatusCode.TooManyRequests, HttpStatusCode.OK);
-		var config = Config(("ClientPolicy:MaxRetries", "2"), ("ClientPolicy:InitialRetryDelay", "00:00:00.010"), ("ClientPolicy:ExceptionsAllowedBeforeBreaking", "100"));
+		var config = Config(("Resilience:Retry:MaxRetryAttempts", "2"), ("Resilience:Retry:Delay", "00:00:00.010"));
 		using var provider = Build(config, handler);
 
 		var response = await GetAsync(provider.GetRequiredService<IOrdersClient>().Http);
