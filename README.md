@@ -1,4 +1,4 @@
-# ApiClientBuilderExtensions
+# HttpClient.API.Extensions
 
 Configures an `HttpClient` from `IConfiguration`: base URL, timeout, and a Polly v8 resilience pipeline
 (retry, circuit breaker, concurrency limiter, per-try timeout) built on `Microsoft.Extensions.Http.Resilience`.
@@ -14,11 +14,13 @@ Targets `net8.0`, `net9.0` and `net10.0`. `Microsoft.Extensions.Http.Resilience`
 
 ## Install
 
-Install the [NuGet package](https://www.nuget.org/packages/ApiClientBuilderExtensions):
+Install the [NuGet package](https://www.nuget.org/packages/HttpClient.API.Extensions):
 
 ```bash
-dotnet add package ApiClientBuilderExtensions
+dotnet add package HttpClient.API.Extensions
 ```
+
+The namespace `HttpClient.API.Extensions` makes `HttpClient` a top-level namespace, so in a project that references this package a bare `HttpClient` resolves to the namespace (error CS0118). Write `System.Net.Http.HttpClient`, or add an alias such as `using Http = System.Net.Http.HttpClient;`.
 
 ## Usage
 
@@ -178,6 +180,9 @@ Upgrading from 1.x to 2.0 needs changes to your configuration, and to your code 
 
 | 1.x | 2.0 |
 | --- | --- |
+| Package `ApiClientBuilderExtensions` | Package `HttpClient.API.Extensions` |
+| Namespace `ApiClientBuilderExtensions` | Namespace `HttpClient.API.Extensions` |
+| Meter and log category `ApiClientBuilderExtensions` | `HttpClient.API.Extensions` |
 | `ClientPolicyOptions` | `ResilienceOptions`, which holds Polly's own `RetryStrategyOptions`, `CircuitBreakerStrategyOptions`, `TimeoutStrategyOptions` and `ConcurrencyLimiterOptions` |
 | `IPolicyEventHandler.HandleEventAsync(PolicyEvent, PolicyEventArgs, ClientPolicyOptions)` | `HandleEventAsync(PolicyEvent, PolicyEventArgs, ResilienceOptions)` |
 
@@ -218,7 +223,7 @@ Rename `ClientPolicy` to `Resilience` and move the values into the strategy obje
 ## Metrics
 
 Resilience metrics and logs are off until an `IApiClientMetrics` is registered. The built-in one reports through
-`System.Diagnostics.Metrics` on a meter named `ApiClientBuilderExtensions`, so OpenTelemetry, `dotnet-counters`
+`System.Diagnostics.Metrics` on a meter named `HttpClient.API.Extensions`, so OpenTelemetry, `dotnet-counters`
 or any other `MeterListener` can collect it:
 
 ```csharp
@@ -244,7 +249,7 @@ services.AddSingleton<IApiClientMetrics, MyMetricsAdapter>();
 ```
 
 Register your own `IPolicyEventHandler` to replace the event handling completely.
-If the handler throws (for example, the metrics backend is down), the error is logged under the `ApiClientBuilderExtensions` category and the HTTP call carries on.
+If the handler throws (for example, the metrics backend is down), the error is logged under the `HttpClient.API.Extensions` category and the HTTP call carries on.
 
 ## Response logging
 

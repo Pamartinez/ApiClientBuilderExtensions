@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HttpClient.API.Extensions/HttpClient.API.Extensions.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HttpClient.API.Extensions.Tests/HttpClient.API.Extensions.Tests.csproj" />
+  </Folder>
+</Solution>

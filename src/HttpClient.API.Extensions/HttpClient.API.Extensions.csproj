@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <RootNamespace>HttpClient.API.Extensions</RootNamespace>
+    <PackageId>HttpClient.API.Extensions</PackageId>
+    <Description>Configures an HttpClient from IConfiguration: base URL, timeout and a Polly v8 resilience pipeline (retry with Retry-After, circuit breaker, concurrency limiter, per-try timeout), with optional System.Diagnostics.Metrics events.</Description>
+    <PackageTags>httpclient;resilience;polly;retry;circuit-breaker;configuration;dependency-injection</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+  </ItemGroup>
+
+  <!-- Meter.CreateGauge first shipped in System.Diagnostics.DiagnosticSource 9.0. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageReference Include="System.Diagnostics.DiagnosticSource" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HttpClient.API.Extensions.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../assets/icon.png" Pack="true" PackagePath="/" Visible="false" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
+
+</Project>

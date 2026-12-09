@@ -1,8 +1,0 @@
-<Solution>
-  <Folder Name="/src/">
-    <Project Path="src/ApiClientBuilderExtensions/ApiClientBuilderExtensions.csproj" />
-  </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/ApiClientBuilderExtensions.Tests/ApiClientBuilderExtensions.Tests.csproj" />
-  </Folder>
-</Solution>
